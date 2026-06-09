@@ -1,11 +1,11 @@
 ;;; anki-whitespace.el --- A more lightweight syntax for anki-editor -*- lexical-binding: t; -*-
 
-;; Copyright (C) 2024–2025  Tony Zorman
+;; Copyright (C) 2024–2026  Tony Zorman
 ;;
 ;; Author: Tony Zorman <soliditsallgood@mailbox.org>
 ;; Keywords: convenience
 ;; Version: 0.1
-;; Package-Requires: ((emacs "29.1") (anki-editor "0.3.3") (dash "2.19.1") (llama "0.6.2"))
+;; Package-Requires: ((emacs "29.1") (anki-editor "0.3.4") (dash "2.19.1") (llama "0.6.2"))
 ;; Homepage: https://github.com/anki-editor/anki-whitespace
 
 ;; This file is NOT part of GNU Emacs.
@@ -207,6 +207,18 @@ meant as `:around' advice for."
           (anki-whitespace--delete-field "id")
           (message "Deleted note %s from Anki" note-id))))))
 
+(defvar anki-whitespace--push-failure-reasons nil)
+
+(defun anki-whitespace--inhibit (&rest _)
+  (not anki-whitespace-mode))
+
+(defun anki-whitespace--set-failure-reason (old-fun reason)
+  "Collect REASON for later consumption.
+See `anki-whitespace--push-failure-reasons'."
+  (if (not anki-whitespace-mode)
+      (funcall old-fun reason)
+    (push reason anki-whitespace--push-failure-reasons)))
+
 (defun anki-whitespace--push-note-at-point (old-fun)
   "Push note at point to Anki.
 OLD-FUN will be `anki-editor-push-note-at-point', which this function is
@@ -215,8 +227,21 @@ meant as `:around' advice for."
   (if (not anki-whitespace-mode)
       (funcall old-fun)
     (save-excursion
-      (anki-editor--push-note (anki-editor-note-at-point))
-      (message "Successfully pushed note at point to Anki."))))
+      (let* ((anki-editor-force-update t)
+             (anki-whitespace--push-failure-reasons nil)
+             (results (progn
+                        (anki-editor--process-note (anki-editor-note-at-point))
+                        (cl-loop while (anki-editor-api--get-active-queue)
+                                 collect (anki-editor-api-dispatch-queue))))
+             (errors (cl-loop for r in results sum (plist-get r :errors))))
+        (if (> errors 0)
+            (user-error "Failed to push note at point to Anki%s"
+                        (if anki-whitespace--push-failure-reasons
+                            (concat ": " (string-join
+                                          (nreverse anki-whitespace--push-failure-reasons)
+                                          "; "))
+                          ""))
+          (message "Successfully pushed note at point to Anki."))))))
 
 (defun anki-whitespace-push-notes-dwim (&optional begin end)
   "Push notes to Anki.
@@ -273,15 +298,21 @@ as `:around' advice for."
   (if anki-whitespace-mode
       (progn
         (anki-editor-setup-minor-mode)
-        (advice-add 'anki-editor-note-at-point        :around #'anki-whitespace-note-at-point)
-        (advice-add 'anki-editor-push-note-at-point   :around #'anki-whitespace--push-note-at-point)
-        (advice-add 'anki-editor--set-note-id         :around #'anki-whitespace--set-note-id)
-        (advice-add 'anki-editor-delete-note-at-point :around #'anki-whitespace-delete-note-at-point))
+        (advice-add 'anki-editor-note-at-point         :around       #'anki-whitespace-note-at-point)
+        (advice-add 'anki-editor-push-note-at-point    :around       #'anki-whitespace--push-note-at-point)
+        (advice-add 'anki-editor--set-note-id          :around       #'anki-whitespace--set-note-id)
+        (advice-add 'anki-editor-delete-note-at-point  :around       #'anki-whitespace-delete-note-at-point)
+        (advice-add 'anki-editor--set-note-hash        :before-while #'anki-whitespace--inhibit)
+        (advice-add 'anki-editor--clear-failure-reason :before-while #'anki-whitespace--inhibit)
+        (advice-add 'anki-editor--set-failure-reason   :around       #'anki-whitespace--set-failure-reason))
     (anki-editor-teardown-minor-mode)
-    (advice-remove 'anki-editor-note-at-point        #'anki-whitespace-note-at-point)
-    (advice-remove 'anki-editor-push-note-at-point   #'anki-whitespace--push-note-at-point)
-    (advice-remove 'anki-editor--set-note-id         #'anki-whitespace--set-note-id)
-    (advice-remove 'anki-editor-delete-note-at-point #'anki-whitespace-delete-note-at-point)))
+    (advice-remove 'anki-editor-note-at-point         #'anki-whitespace-note-at-point)
+    (advice-remove 'anki-editor-push-note-at-point    #'anki-whitespace--push-note-at-point)
+    (advice-remove 'anki-editor--set-note-id          #'anki-whitespace--set-note-id)
+    (advice-remove 'anki-editor-delete-note-at-point  #'anki-whitespace-delete-note-at-point)
+    (advice-remove 'anki-editor--set-note-hash        #'anki-whitespace--inhibit)
+    (advice-remove 'anki-editor--clear-failure-reason #'anki-whitespace--inhibit)
+    (advice-remove 'anki-editor--set-failure-reason   #'anki-whitespace--set-failure-reason)))
 
 ;;;; `anki-whitespace-clean'
 
