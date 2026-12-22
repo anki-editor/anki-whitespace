@@ -39,6 +39,8 @@
 (require 'dash)
 (require 'llama)
 
+(defvar anki-whitespace-mode)
+
 (defgroup anki-whitespace nil
   "Customizations for anki-whitespace."
   :group 'anki-editor)
@@ -294,10 +296,15 @@ as `:around' advice for."
   :lighter " anki-whitespace"
   :keymap (make-sparse-keymap)
   (unless (equal major-mode 'org-mode)
+    (setq anki-whitespace-mode nil)
     (user-error "Anki-whitespace only works in org-mode buffers"))
   (if anki-whitespace-mode
       (progn
-        (anki-editor-setup-minor-mode)
+        (condition-case err
+            (anki-editor-setup-minor-mode)
+          ((error quit)
+           (anki-whitespace-mode -1)
+           (signal (car err) (cdr err))))
         (advice-add 'anki-editor-note-at-point         :around       #'anki-whitespace-note-at-point)
         (advice-add 'anki-editor-push-note-at-point    :around       #'anki-whitespace--push-note-at-point)
         (advice-add 'anki-editor--set-note-id          :around       #'anki-whitespace--set-note-id)
@@ -305,14 +312,9 @@ as `:around' advice for."
         (advice-add 'anki-editor--set-note-hash        :before-while #'anki-whitespace--inhibit)
         (advice-add 'anki-editor--clear-failure-reason :before-while #'anki-whitespace--inhibit)
         (advice-add 'anki-editor--set-failure-reason   :around       #'anki-whitespace--set-failure-reason))
-    (anki-editor-teardown-minor-mode)
-    (advice-remove 'anki-editor-note-at-point         #'anki-whitespace-note-at-point)
-    (advice-remove 'anki-editor-push-note-at-point    #'anki-whitespace--push-note-at-point)
-    (advice-remove 'anki-editor--set-note-id          #'anki-whitespace--set-note-id)
-    (advice-remove 'anki-editor-delete-note-at-point  #'anki-whitespace-delete-note-at-point)
-    (advice-remove 'anki-editor--set-note-hash        #'anki-whitespace--inhibit)
-    (advice-remove 'anki-editor--clear-failure-reason #'anki-whitespace--inhibit)
-    (advice-remove 'anki-editor--set-failure-reason   #'anki-whitespace--set-failure-reason)))
+    (when (bound-and-true-p anki-whitespace-clean-mode)
+      (anki-whitespace-clean-mode -1))
+    (anki-editor-teardown-minor-mode)))
 
 ;;;; `anki-whitespace-clean'
 
@@ -335,13 +337,15 @@ as `:around' advice for."
 (define-minor-mode anki-whitespace-clean-mode
   "Hide `anki-whitespace' indicators in current buffer."
   :lighter " anki-whitespace-clean"
-  (unless (and (equal major-mode 'org-mode)
-               (bound-and-true-p anki-whitespace-mode))
+  (when (and anki-whitespace-clean-mode (not anki-whitespace-mode))
+    (setq anki-whitespace-clean-mode nil)
     (user-error "anki-whitespace-clean-mode only works in anki-whitespace buffers"))
+  (remove-from-invisibility-spec 'anki-whitespace)
   (if anki-whitespace-clean-mode
       (progn (add-to-invisibility-spec 'anki-whitespace)
              (anki-whitespace-hide-all-in-buffer))
-    (remove-from-invisibility-spec 'anki-whitespace)))
+    (org-with-wide-buffer
+     (remove-overlays (point-min) (point-max) 'invisible 'anki-whitespace))))
 
 (provide 'anki-whitespace)
 ;;; anki-whitespace.el ends here
